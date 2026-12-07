@@ -228,7 +228,9 @@ async fn two_devices_sync() {
 
     env.reset_server();
     the_same_text_on_two_devices_is_one_item(&env).await;
-    println!("scenario 4 ok: the same text on two devices is one item");
+    println!(
+        "scenario 4 ok: the same text on two devices is one item, and a first sync uploads only what the server lacks"
+    );
 
     env.reset_server();
     the_server_trims_and_refuses_pins_over_the_limit(&env).await;
@@ -367,11 +369,18 @@ async fn the_same_text_on_two_devices_is_one_item(env: &Env) {
     let a = Device::new(env, 1);
     let b = Device::new(env, 1);
 
-    a.copy("same");
+    // B copies first, so A's copies are at least as recent.
     b.copy("same");
+    b.copy("pinned on b");
+    b.toggle_favorite("pinned on b");
+    a.copy("same");
+    a.copy("pinned on b");
     a.sync().await;
-    b.sync().await;
+
+    // B's first sync finds both on the server, and uploads only its pin.
+    assert_eq!(b.sync().await.uploaded, 1);
     a.sync().await;
+    assert!(a.entry("pinned on b").unwrap().is_favorite);
 
     let items = env.server_items(&a.master).await;
     let same: Vec<_> = items
@@ -379,8 +388,8 @@ async fn the_same_text_on_two_devices_is_one_item(env: &Env) {
         .filter(|(_, entry)| entry.as_ref().is_some_and(|e| e.content == b"same"))
         .collect();
     assert_eq!(same.len(), 1);
-    assert_eq!(a.db.get_entry_count().unwrap(), 1);
-    assert_eq!(b.db.get_entry_count().unwrap(), 1);
+    assert_eq!(a.db.get_entry_count().unwrap(), 2);
+    assert_eq!(b.db.get_entry_count().unwrap(), 2);
 }
 
 async fn the_server_trims_and_refuses_pins_over_the_limit(env: &Env) {
@@ -410,9 +419,8 @@ async fn the_server_trims_and_refuses_pins_over_the_limit(env: &Env) {
     assert!(a.has("small") && a.has(big(0)));
     assert!(b.has("small"));
 
-    // The pin limit starts from a new server file, since the uploads above used half of the
-    // day's 100 MiB and pinning would upload all eleven again.
-    env.reset_server();
+    // A third device pins all eleven. Its first sync uploads the ten the server already has
+    // again, to pin them there.
     let c = Device::new(env, 1);
     for n in 0..11 {
         c.copy(big(n));

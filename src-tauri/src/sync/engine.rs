@@ -1,6 +1,7 @@
 //! One sync run: set up or check the account's key, upload the outbox, then fetch what other
-//! devices changed. It needs only the database, the recovery phrase's master key and a client,
-//! so a test can run two devices in one process.
+//! devices changed. A device's first run fetches first, then uploads what the server lacks.
+//! It needs only the database, the recovery phrase's master key and a client, so a test can run
+//! two devices in one process.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -9,7 +10,8 @@ use std::sync::Arc;
 use crate::crypto::keys::MasterKey;
 use crate::crypto::sync_keys::{ItemKeys, KeyBundle};
 use crate::db::sync_state::{
-    self, META_GENERATION_ID, META_HASH_KEY, META_KEY_BUNDLE, META_KEY_VERSION, META_LAST_SEQ,
+    self, ApplyMode, META_GENERATION_ID, META_HASH_KEY, META_KEY_BUNDLE, META_KEY_VERSION,
+    META_LAST_SEQ,
 };
 use crate::db::{ClipboardEntry, Database};
 use crate::sync::client::{
@@ -296,9 +298,6 @@ impl SyncEngine {
             for (entry_id, hash) in sync_state::entries_without_sync_id(c)? {
                 sync_state::set_sync_id(c, &entry_id, &item::item_id(&keys, &hash))?;
             }
-            if first {
-                sync_state::queue_all_entries(c)?;
-            }
             if restored {
                 sync_state::queue_recent_deletes(c)?;
             }
@@ -307,6 +306,15 @@ impl SyncEngine {
 
         if first || restored {
             last_seq = 0;
+        }
+        if first {
+            self.fetch_then_queue_what_the_server_lacks(
+                &keys,
+                &server.generation_id,
+                &mut last_seq,
+                &mut report,
+            )
+            .await?;
         }
         self.upload(
             &keys,
@@ -317,12 +325,17 @@ impl SyncEngine {
         )
         .await?;
 
-        if mode == SyncMode::Full || first || restored {
+        if !first && (mode == SyncMode::Full || restored) {
+            let apply = if restored {
+                ApplyMode::Keep
+            } else {
+                ApplyMode::Replace
+            };
             self.fetch(
                 &keys,
                 &server.generation_id,
-                last_seq,
-                restored,
+                &mut last_seq,
+                apply,
                 &mut report,
             )
             .await?;
@@ -545,36 +558,53 @@ impl SyncEngine {
         }
     }
 
-    /// Applies other devices' changes after `after`, skipping entries with a newer change
-    /// waiting in the outbox. With `insert_only`, entries already here are kept as they are.
+    async fn fetch_then_queue_what_the_server_lacks(
+        &self,
+        keys: &ItemKeys,
+        generation: &str,
+        last_seq: &mut i64,
+        report: &mut SyncReport,
+    ) -> Result<(), SyncError> {
+        let on_server = self
+            .fetch(keys, generation, last_seq, ApplyMode::Merge, report)
+            .await?;
+        self.db
+            .with_conn(|c| sync_state::queue_entries_the_server_lacks(c, &on_server))?;
+        Ok(())
+    }
+
+    /// Applies other devices' changes after `last_seq` and moves it on, skipping entries with a
+    /// newer change waiting in the outbox. Returns the ids of the items it fetched.
     async fn fetch(
         &self,
         keys: &ItemKeys,
         generation: &str,
-        mut after: i64,
-        insert_only: bool,
+        last_seq: &mut i64,
+        apply: ApplyMode,
         report: &mut SyncReport,
-    ) -> Result<(), SyncError> {
+    ) -> Result<HashSet<String>, SyncError> {
         let waiting: HashSet<String> = self
             .db
             .with_conn(sync_state::outbox_hashes)?
             .iter()
             .map(|hash| item::item_id(keys, hash))
             .collect();
+        let mut fetched = HashSet::new();
 
         loop {
-            let page = self.client.get_changes(after, PAGE_ITEMS).await?;
+            let page = self.client.get_changes(*last_seq, PAGE_ITEMS).await?;
             if page.generation_id != generation {
                 return Err(SyncError::ServerChanged);
             }
 
             for change in &page.items {
+                fetched.insert(change.item.id.clone());
                 if waiting.contains(&change.item.id) {
                     continue;
                 }
                 let applied = match item::decrypt(keys, &change.item) {
                     Ok(Some(entry)) => self.db.with_conn(|c| {
-                        sync_state::apply_entry(c, &change.item.id, &entry, insert_only)
+                        sync_state::apply_entry(c, &change.item.id, &entry, apply)
                     })?,
                     Ok(None) => self
                         .db
@@ -590,14 +620,14 @@ impl SyncEngine {
                 }
             }
 
-            after = match page.items.last() {
+            *last_seq = match page.items.last() {
                 Some(last) if page.has_more => last.seq,
                 _ => page.latest_seq,
             };
             self.db
-                .with_conn(|c| sync_state::set_meta(c, META_LAST_SEQ, after))?;
+                .with_conn(|c| sync_state::set_meta(c, META_LAST_SEQ, *last_seq))?;
             if !page.has_more || page.items.is_empty() {
-                return Ok(());
+                return Ok(fetched);
             }
         }
     }
