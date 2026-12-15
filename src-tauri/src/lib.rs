@@ -6,6 +6,7 @@ pub mod image;
 pub mod os_auth;
 pub mod storage;
 pub mod sync;
+pub mod tls;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -173,6 +174,8 @@ fn setup_deep_link_handler(app: &tauri::App) -> Result<(), Box<dyn std::error::E
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    tls::install_crypto_provider();
+
     let mut builder = tauri::Builder::default();
 
     #[cfg(desktop)]
