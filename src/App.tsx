@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
+import { check } from "@tauri-apps/plugin-updater";
 import { ClipboardList } from "./components/ClipboardList";
 import { SearchBar } from "./components/SearchBar";
 import { Settings } from "./components/Settings";
@@ -12,6 +13,13 @@ import { TitleBar } from "./components/TitleBar";
 type AppState = "loading" | "setup" | "locked" | "unlocked";
 type View = "clipboard" | "settings";
 
+async function notifyIfUpdateAvailable() {
+  const update = await check();
+  if (!update) return;
+  await invoke("notify_update_available", { version: update.version });
+  await update.close();
+}
+
 export default function App() {
   const [appState, setAppState] = useState<AppState>("loading");
   const [view, setView] = useState<View>("clipboard");
@@ -19,7 +27,7 @@ export default function App() {
   const [filterType, setFilterType] = useState<string | null>(null);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [version, setVersion] = useState("");
-  const autostartTrayAppliedRef = useRef(false);
+  const launchTasksStartedRef = useRef(false);
 
   useEffect(() => {
     invoke<{ setup_complete: boolean; locked: boolean }>("get_vault_status")
@@ -38,9 +46,10 @@ export default function App() {
 
   useEffect(() => {
     if (appState !== "unlocked") return;
-    if (autostartTrayAppliedRef.current) return;
-    autostartTrayAppliedRef.current = true;
+    if (launchTasksStartedRef.current) return;
+    launchTasksStartedRef.current = true;
     invoke("apply_autostart_tray").catch(() => {});
+    notifyIfUpdateAvailable().catch(() => {});
   }, [appState]);
 
   useEffect(() => {
