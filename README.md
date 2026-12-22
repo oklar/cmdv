@@ -41,7 +41,7 @@
 - **Search and filter** — full-text search with content type filtering and favorites
 - **Encrypted backup** — export and import an encrypted blob of your history (manual sync between devices today)
 - **System tray** — runs in the background; global shortcut Ctrl+U to open
-- **Auto-updates** — checks GitHub Releases on launch; install from Settings
+- **Update notices** — checks GitHub Releases on launch and tells you when there is a new version; install from Settings
 - **Cross-platform** — Windows (NSIS installer) and Linux (AppImage, .deb)
 
 ### Planned
@@ -133,7 +133,7 @@ git push origin v0.9.4
 4. The **Release** workflow builds Windows + Linux artifacts and creates a **draft** release (~15–20 min)
 5. Review the draft on GitHub, then publish
 
-Existing users receive the update automatically on next app launch.
+Installed apps check for a new version on launch and show a notification. The user installs it from Settings.
 
 ### Workflow security
 
