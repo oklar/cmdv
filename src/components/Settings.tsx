@@ -551,7 +551,7 @@ function AboutSection() {
       await update.downloadAndInstall();
       await relaunch();
     } catch {
-      setUpdateStatus("no-update");
+      setUpdateStatus("error");
     }
   };
 

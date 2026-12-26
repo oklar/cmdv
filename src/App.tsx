@@ -8,6 +8,7 @@ import { SetupWizard } from "./components/SetupWizard";
 import { AppLock } from "./components/AppLock";
 import { PasteReveal } from "./components/PasteReveal";
 import { TitleBar } from "./components/TitleBar";
+import { startUpdateChecks } from "./updateNotices";
 
 type AppState = "loading" | "setup" | "locked" | "unlocked";
 type View = "clipboard" | "settings";
@@ -19,7 +20,7 @@ export default function App() {
   const [filterType, setFilterType] = useState<string | null>(null);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [version, setVersion] = useState("");
-  const autostartTrayAppliedRef = useRef(false);
+  const launchTasksStartedRef = useRef(false);
 
   useEffect(() => {
     invoke<{ setup_complete: boolean; locked: boolean }>("get_vault_status")
@@ -38,9 +39,10 @@ export default function App() {
 
   useEffect(() => {
     if (appState !== "unlocked") return;
-    if (autostartTrayAppliedRef.current) return;
-    autostartTrayAppliedRef.current = true;
+    if (launchTasksStartedRef.current) return;
+    launchTasksStartedRef.current = true;
     invoke("apply_autostart_tray").catch(() => {});
+    startUpdateChecks();
   }, [appState]);
 
   useEffect(() => {
