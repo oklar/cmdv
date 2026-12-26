@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
-import { check } from "@tauri-apps/plugin-updater";
 import { ClipboardList } from "./components/ClipboardList";
 import { SearchBar } from "./components/SearchBar";
 import { Settings } from "./components/Settings";
@@ -9,16 +8,10 @@ import { SetupWizard } from "./components/SetupWizard";
 import { AppLock } from "./components/AppLock";
 import { PasteReveal } from "./components/PasteReveal";
 import { TitleBar } from "./components/TitleBar";
+import { startUpdateChecks } from "./updateNotices";
 
 type AppState = "loading" | "setup" | "locked" | "unlocked";
 type View = "clipboard" | "settings";
-
-async function notifyIfUpdateAvailable() {
-  const update = await check();
-  if (!update) return;
-  await invoke("notify_update_available", { version: update.version });
-  await update.close();
-}
 
 export default function App() {
   const [appState, setAppState] = useState<AppState>("loading");
@@ -49,7 +42,7 @@ export default function App() {
     if (launchTasksStartedRef.current) return;
     launchTasksStartedRef.current = true;
     invoke("apply_autostart_tray").catch(() => {});
-    notifyIfUpdateAvailable().catch(() => {});
+    startUpdateChecks();
   }, [appState]);
 
   useEffect(() => {
